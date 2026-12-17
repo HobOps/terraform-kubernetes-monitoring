@@ -1,8 +1,9 @@
 # terraform-kubernetes-monitoring
 
 Terraform module that installs cluster monitoring (kube-prometheus-stack, optional
-Grafana Mimir, and an optional Grafana HTTPRoute). **kube-prometheus-stack is
-always installed**; Mimir and the public Grafana route are optional.
+Grafana Mimir, and an optional Grafana HTTPRoute). kube-prometheus-stack is
+installed by default (`enable_kube_prometheus_stack = false` leaves it out for a
+cluster that already runs its own); Mimir and the public Grafana route are optional.
 
 Providers (`helm`, `kubernetes`, `kubectl`) are configured by the **caller**.
 
@@ -16,7 +17,7 @@ caller-configured `grafana` provider — keeping the dependency graph acyclic.
 
 | Input | Component |
 |-------|-----------|
-| (always) | kube-prometheus-stack (Prometheus, Grafana, optional Alertmanager) |
+| `enable_kube_prometheus_stack` (default `true`) | kube-prometheus-stack (Prometheus, Grafana, optional Alertmanager) |
 | `enable_mimir` | Grafana Mimir (long-term store; bundled MinIO by default, GCS/S3 with `mimir_storage`) |
 | `enable_alloy` | Grafana Alloy as the scraper (ServiceMonitors/PodMonitors/Probes, PrometheusRules synced to the Mimir ruler, remote_write to Mimir) |
 | `prometheus_enabled = false` | Turn off the kube-prometheus-stack Prometheus once Mimir stores everything (operator, CRDs, exporters, rules, Grafana and Alertmanager stay) |
@@ -30,6 +31,7 @@ caller-configured `grafana` provider — keeping the dependency graph acyclic.
 | `remote_write_url` | Prometheus remote_write to a central Mimir (or other backend) |
 | `enable_otel_operator` / `enable_otel_collector` / `enable_otel_instrumentation` | OpenTelemetry Operator, Collector agent (logs) + gateway (OTLP), `Instrumentation` CR for auto-instrumentation |
 | `enable_loki` | Grafana Loki single-binary (logs; GCS / S3 / PVC) |
+| `enable_alloy_logs` | Grafana Alloy DaemonSet that ships every container log to a remote Loki (`alloy_logs_loki`), e.g. a central multi-tenant one |
 | `enable_tempo` | Grafana Tempo monolithic (traces; metrics-generator → Prometheus) |
 
 > **metrics-server:** not installed by this module. On k3s it usually ships in
@@ -255,6 +257,41 @@ Sizing defaults are deliberately small (requests: agent 256Mi per node, gateway
 512Mi, Loki 512Mi, Tempo 768Mi, operator 128Mi); tune with `otel_agent_resources`,
 `otel_gateway_resources`, `loki_resources`, `tempo_resources`. Memcached caches,
 the Loki canary and the nginx gateway are off.
+
+## Logs to a central Loki
+
+`enable_alloy_logs` installs a second Alloy release (`alloy-logs`) as a
+DaemonSet: each pod tails the container logs of its node under `/var/log/pods`
+(CRI format) and pushes them to the Loki in `alloy_logs_loki`, typically the
+central multi-tenant Loki from
+[`terraform-kubernetes-loki`](https://github.com/HobOps/terraform-kubernetes-loki).
+Streams carry `cluster` (`cluster_name`), `namespace`, `pod`, `container` and
+`app` (pod label `app.kubernetes.io/name`, else `app`). It is independent of
+`enable_alloy` (metrics) and of kube-prometheus-stack, so a cluster that keeps
+its own Prometheus stack can use only this:
+
+```hcl
+module "monitoring" {
+  # ...
+  cluster_name                 = "acme-c1"
+  enable_kube_prometheus_stack = false # the cluster already runs one
+
+  enable_alloy_logs = true
+  alloy_logs_loki = {
+    url       = "https://loki.example.com/loki/api/v1/push"
+    tenant_id = "acme"
+    username  = "acme"
+    # Either the password (stored in a Secret by the module) or a Secret of yours.
+    existing_secret = "alloy-logs-loki" # key "password" (password_key)
+  }
+  alloy_logs_exclude_namespaces = ["kube-system"]
+}
+```
+
+With `enable_kube_prometheus_stack = false` the module does not create Grafana
+or its admin password; components that need the Prometheus Operator CRDs
+(exporters, Alloy metrics, Loki, Tempo, OTel) rely on the ones already in the
+cluster.
 
 ## Extra kube-prometheus-stack values
 
