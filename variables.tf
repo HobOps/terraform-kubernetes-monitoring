@@ -432,7 +432,7 @@ locals {
     : var.grafana_admin_existing_secret
   )
 
-  grafana_admin_password = local.grafana_admin_from_secret ? null : coalesce(
+  grafana_admin_password = local.grafana_admin_from_secret || !var.enable_kube_prometheus_stack ? null : coalesce(
     var.grafana_admin_password,
     try(random_password.grafana_admin[0].result, null),
   )
@@ -837,4 +837,61 @@ locals {
       },
     ] : [],
   )
+}
+
+variable "enable_kube_prometheus_stack" {
+  description = "Install kube-prometheus-stack (Prometheus, Grafana, Alertmanager, operator and CRDs). false = only the other components, for a cluster that already runs its own Prometheus stack (its CRDs must exist when exporters, Alloy, Loki, Tempo or OTel are enabled)."
+  type        = bool
+  default     = true
+}
+
+variable "enable_alloy_logs" {
+  description = "Install Grafana Alloy as a DaemonSet that tails every container log under /var/log/pods and pushes it to the Loki in alloy_logs_loki (for example a central multi-tenant Loki from terraform-kubernetes-loki)."
+  type        = bool
+  default     = false
+}
+
+variable "alloy_logs_loki" {
+  description = <<-EOT
+    Loki that receives the logs of enable_alloy_logs.
+
+    `url` is the push endpoint (`.../loki/api/v1/push`). `tenant_id` is sent as
+    X-Scope-OrgID. Basic auth uses `username` and the password from either
+    `password` (the module stores it in a Secret) or `existing_secret` (a Secret
+    the caller creates in `namespace`, key `password_key`). Every stream gets
+    the labels cluster (cluster_name), namespace, pod, container and app (pod
+    label app.kubernetes.io/name, else app); `external_labels` adds more.
+  EOT
+  type = object({
+    url             = string
+    tenant_id       = optional(string)
+    username        = optional(string)
+    password        = optional(string)
+    existing_secret = optional(string)
+    password_key    = optional(string, "password")
+    external_labels = optional(map(string), {})
+  })
+  default   = null
+  sensitive = true
+}
+
+variable "alloy_logs_exclude_namespaces" {
+  description = "Namespaces whose pod logs enable_alloy_logs does not ship."
+  type        = list(string)
+  default     = []
+}
+
+variable "alloy_logs_resources" {
+  description = "Requests/limits for each Alloy logs pod (one per node)."
+  type = object({
+    requests = optional(map(string), { cpu = "50m", memory = "128Mi" })
+    limits   = optional(map(string), { cpu = "500m", memory = "512Mi" })
+  })
+  default = {}
+}
+
+variable "alloy_logs_values" {
+  description = "Extra values for the Alloy logs release, deep-merged by Helm on top of the module defaults."
+  type        = any
+  default     = {}
 }
