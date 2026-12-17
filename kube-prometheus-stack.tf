@@ -1,6 +1,7 @@
 resource "random_password" "grafana_admin" {
-  # Only when the module manages the password and the caller did not set one.
-  count = local.grafana_admin_from_secret || var.grafana_admin_password != null ? 0 : 1
+  # Only when the module installs Grafana, manages its password and the caller
+  # did not set one.
+  count = !var.enable_kube_prometheus_stack || local.grafana_admin_from_secret || var.grafana_admin_password != null ? 0 : 1
 
   length  = 24
   special = false
@@ -29,6 +30,8 @@ resource "kubernetes_secret" "remote_write_auth" {
 }
 
 resource "helm_release" "kube_prometheus_stack" {
+  count = var.enable_kube_prometheus_stack ? 1 : 0
+
   name             = local.release_name
   repository       = "https://prometheus-community.github.io/helm-charts"
   chart            = "kube-prometheus-stack"
@@ -289,4 +292,11 @@ locals {
       )
     }
   }
+}
+
+# The release gained `count` (enable_kube_prometheus_stack): keep existing
+# states pointing at the same release instead of replacing it.
+moved {
+  from = helm_release.kube_prometheus_stack
+  to   = helm_release.kube_prometheus_stack[0]
 }
