@@ -72,7 +72,7 @@ locals {
         source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_name", "__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
         separator     = ";"
         regex         = "^(.+);(.+);(.+);(.+)$"
-        replacement   = "/var/log/pods/$1_$2_$3/$4/*.log"
+        replacement   = "/var/log/pods/$${1}_$${2}_$${3}/$${4}/*.log"
         target_label  = "__path__"
       }
     ${local.alloy_logs_exclude_rule}}
